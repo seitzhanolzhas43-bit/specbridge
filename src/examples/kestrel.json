@@ -1,0 +1,518 @@
+{
+  "meta": {
+    "model": "claude-opus-5-5",
+    "recordedAt": "2026-12-11T12:00:00Z",
+    "recordedWith": "Claude Code agent, blind: given only the app's system prompt, the partner document and the output schema"
+  },
+  "analysis": {
+    "partner": {
+      "name": "Kestrel Shield",
+      "summary": "Kestrel Shield sells antivirus and anti-theft licenses (MOBILE, LAPTOP, FAMILY; monthly or yearly) that resellers create through a synchronous JSON REST Reseller API (v3.2 guide). The API has create, get, revoke and upgrade methods, sends no notifications, and expects resellers to poll GetLicense for changes."
+    },
+    "coverage": [
+      {
+        "code": "OP-1",
+        "status": "covered",
+        "evidence": "Section 3: CreateLicense 'POST /licenses', body customer_ref, product, term; 'Returns license_id and license_key' synchronously."
+      },
+      {
+        "code": "OP-2",
+        "status": "covered",
+        "evidence": "Section 3: GetLicense 'GET /licenses/{license_id}' returns 'license details and status' (example in section 5). Only lookup by license_id; no lookup by customer_ref."
+      },
+      {
+        "code": "OP-3",
+        "status": "ambiguous",
+        "evidence": "Section 3: RevokeLicense 'POST /licenses/{license_id}/revoke' cancels only at period end: 'stays valid until the end of the paid term, then becomes REVOKED'. No immediate cancellation, and the status during the remaining term is not stated."
+      },
+      {
+        "code": "OP-4",
+        "status": "ambiguous",
+        "evidence": "Section 3: UpgradeLicense 'POST /licenses/{license_id}/upgrade' changes the product to a higher one; 'Downgrade is not supported'. No term change (MONTH/YEAR)."
+      },
+      {
+        "code": "OP-5",
+        "status": "missing",
+        "evidence": "Looked for a suspend/pause method in section 3 and a suspended status in section 4; none exists."
+      },
+      {
+        "code": "OP-6",
+        "status": "missing",
+        "evidence": "Looked for a resume/reactivate method in section 3; none exists."
+      },
+      {
+        "code": "EV-1",
+        "status": "missing",
+        "evidence": "Section 7: 'Kestrel does not send notifications to resellers.' CreateLicense is synchronous (returns license_id and license_key), so this event is not required for launch."
+      },
+      {
+        "code": "EV-2",
+        "status": "missing",
+        "evidence": "Section 7: no notifications; 'If a customer cancels ... the reseller can detect it by calling GetLicense. We recommend checking all licenses once a day.'"
+      },
+      {
+        "code": "EV-3",
+        "status": "missing",
+        "evidence": "Section 7: no notifications at all. All documented methods appear synchronous, so this event is not required for launch as long as that is true."
+      },
+      {
+        "code": "EV-4",
+        "status": "missing",
+        "evidence": "Section 7: no notifications; plan changes in the Kestrel app ('the license changes') are visible only through GetLicense polling."
+      },
+      {
+        "code": "NF-1",
+        "status": "missing",
+        "evidence": "Looked for an idempotency key header or field on POST /licenses, /revoke and /upgrade; none. Section 6 only shows the error example 'Customer already has a license', which suggests an undocumented duplicate check."
+      },
+      {
+        "code": "NF-2",
+        "status": "covered",
+        "evidence": "CreateLicense returns 'license_id' (e.g. 'KS-88412'); platform user ID is sent as 'customer_ref' and returned by GetLicense (section 5)."
+      },
+      {
+        "code": "NF-3",
+        "status": "ambiguous",
+        "evidence": "Section 4 lists ACTIVE, EXPIRED, REVOKED, but the section 5 example returns '\"status\": \"GRACE\"', which is not declared. No transitions are documented (e.g. status between revoke and end of term)."
+      },
+      {
+        "code": "NF-4",
+        "status": "ambiguous",
+        "evidence": "Section 6: 'HTTP 400 or 500 with a text field error', e.g. 'Customer already has a license'. No machine-readable codes and no retryable flag."
+      },
+      {
+        "code": "NF-5",
+        "status": "ambiguous",
+        "evidence": "Section 2, Response time: 'Requests are usually processed quickly.' No p95 or other figure."
+      },
+      {
+        "code": "NF-6",
+        "status": "missing",
+        "evidence": "No webhooks exist (section 7), so no signing or retry policy is documented."
+      },
+      {
+        "code": "NF-7",
+        "status": "missing",
+        "evidence": "Section 2, Authentication: 'Add your key to every request as a query parameter: ?api_key=YOUR_KEY'. Not OAuth 2.0 or mTLS, and the secret goes in the URL."
+      },
+      {
+        "code": "NF-8",
+        "status": "ambiguous",
+        "evidence": "The synchronous CreateLicense response (license_id, license_key) confirms activation, but it has no activation timestamp; GetLicense shows only 'valid_until'. Section 8: Kestrel auto-renews licenses and bills the reseller monthly 'for all active licenses'."
+      },
+      {
+        "code": "NF-9",
+        "status": "missing",
+        "evidence": "Section 2, Test environment: 'Not available. Use the parameter test=true on production to create test licenses, they expire after 24 hours.' No separate environment or test credentials."
+      },
+      {
+        "code": "NF-10",
+        "status": "missing",
+        "evidence": "Base URL 'https://reseller.kestrel.example/api' has no version in the path, and no version header is mentioned. The guide is 'version 3.2', but there is no deprecation policy."
+      }
+    ],
+    "findings": [
+      {
+        "id": "K1",
+        "title": "No SUSPEND or RESUME operation",
+        "impact": "When a user has an unpaid bill, the platform cannot pause their access. The only option is RevokeLicense, which keeps the license valid until the end of the paid term and cannot be undone. The user keeps protection the platform is not paid for, and a user who pays later needs a new license and key, which creates support load. Both operations are required for launch, so launch is blocked.",
+        "contract": [
+          "OP-5",
+          "OP-6"
+        ],
+        "severity": "High"
+      },
+      {
+        "id": "K2",
+        "title": "Partner-side cancellations only detectable by daily polling",
+        "impact": "Kestrel sends no notifications. A customer who cancels in the Kestrel app is detected only by GetLicense polling, which Kestrel recommends once a day. Until then the platform keeps billing a user who already cancelled, which leads to refunds, complaints and support load. Polling every license also adds load and still leaves billing wrong for hours.",
+        "contract": [
+          "EV-2"
+        ],
+        "severity": "High"
+      },
+      {
+        "id": "K3",
+        "title": "Undeclared GRACE status and no transitions",
+        "impact": "The GetLicense example returns status 'GRACE', which is not in the status table (ACTIVE, EXPIRED, REVOKED). The platform cannot tell whether a GRACE user has access or should be billed. The status after revoke but before the end of the term, and when a license becomes EXPIRED instead of renewing, are also undocumented. Real responses will hold values the platform cannot map, and access or billing will be wrong.",
+        "contract": [
+          "NF-3",
+          "OP-2"
+        ],
+        "severity": "High"
+      },
+      {
+        "id": "K4",
+        "title": "API key sent as URL query parameter",
+        "impact": "Authentication is '?api_key=YOUR_KEY' on every request. URLs are written to proxy, gateway and server logs and to monitoring tools, so the reseller key will leak. Anyone holding it can create licenses that Kestrel bills to the platform, or revoke real customers' licenses. The scheme is neither OAuth 2.0 client credentials nor mTLS.",
+        "contract": [
+          "NF-7"
+        ],
+        "severity": "High"
+      },
+      {
+        "id": "K5",
+        "title": "No idempotency on CreateLicense and other mutating calls",
+        "impact": "POST /licenses, /revoke and /upgrade accept no idempotency key. After a timeout or HTTP 500 the platform cannot know whether a license was created, and it cannot search by customer_ref. A retry either creates a second license that Kestrel bills monthly, or fails with 'Customer already has a license' without returning the original license_id and license_key. The error example suggests an undocumented duplicate check, which partly limits double licenses, but the platform still needs manual reconciliation and the user cannot get their key.",
+        "contract": [
+          "NF-1",
+          "OP-1"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "K6",
+        "title": "RevokeLicense only cancels at end of term",
+        "impact": "There is no immediate cancellation. If the user's first payment fails after CreateLicense, the platform cannot compensate by cancelling at once. The license stays valid until the end of the paid term (up to a year for YEAR terms), and the platform pays Kestrel for access the user never paid for. A workaround is to charge the user before calling CreateLicense and to prefer MONTH terms.",
+        "contract": [
+          "OP-3"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "K7",
+        "title": "Kestrel owns renewal, platform owns user billing",
+        "impact": "Licenses auto-renew at Kestrel and Kestrel bills the reseller monthly for all active licenses, while the platform bills the user. If the user stops paying the platform and the revoke is late or missed, Kestrel renews and the platform pays for a license it cannot bill. It is unclear whether YEAR licenses are invoiced monthly or yearly, and whether revoked-but-still-valid licenses count as active. Monthly reconciliation against Kestrel's invoice is needed.",
+        "contract": [
+          "NF-8",
+          "OP-3"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "K8",
+        "title": "Errors are free text without codes or retryability",
+        "impact": "Errors are HTTP 400 or 500 with a human-readable 'error' string. The platform has to match English text such as 'Customer already has a license' to decide what to do, and that breaks when the wording changes. Without a retryable flag, retrying a 500 may duplicate licenses (see K5), and not retrying may leave paid users without a license. This adds support load.",
+        "contract": [
+          "NF-4"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "K9",
+        "title": "No documented response time",
+        "impact": "'Requests are usually processed quickly' gives no p95. The platform must guess a timeout. Too short a timeout causes false timeouts that, combined with K5, risk duplicate licenses. Too long a timeout blocks the checkout. The platform can launch with a conservative assumed timeout.",
+        "contract": [
+          "NF-5"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "K10",
+        "title": "No sandbox: test licenses created in production",
+        "impact": "Testing uses the production key and production base URL with test=true. One missing parameter in a test run creates a real license that Kestrel bills. Test traffic also exposes the production key to test systems, and revoke or upgrade cannot be tested safely on real data. The platform must build strict guards around test=true.",
+        "contract": [
+          "NF-9"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "K11",
+        "title": "No activation timestamp in confirmation",
+        "impact": "CreateLicense confirms activation synchronously but returns no created or activated timestamp, and GetLicense shows only valid_until. The platform can safely use its own time of the successful response as the billing start, but billing periods may drift from Kestrel's term dates.",
+        "contract": [
+          "NF-8"
+        ],
+        "severity": "Low"
+      },
+      {
+        "id": "K12",
+        "title": "No API versioning or deprecation policy",
+        "impact": "The base URL /api has no version and no version header is documented, only a guide version 3.2. Breaking changes could reach production without notice. This is a policy question to agree in the contract.",
+        "contract": [
+          "NF-10"
+        ],
+        "severity": "Low"
+      }
+    ],
+    "strengths": [
+      "Synchronous CreateLicense (POST /licenses) returns license_id and license_key at once, so no activation event is needed.",
+      "Partner returns its own stable license_id and stores the platform user ID as customer_ref, which GetLicense returns.",
+      "GetLicense (GET /licenses/{license_id}) gives status and valid_until for reconciliation.",
+      "Cancellation at period end is supported via POST /licenses/{license_id}/revoke.",
+      "Upgrades are supported via POST /licenses/{license_id}/upgrade, ahead of the phase 2 requirement."
+    ],
+    "questions": [
+      {
+        "findingId": "K1",
+        "question": "Can you add POST /licenses/{license_id}/suspend and POST /licenses/{license_id}/resume, which block and restore the license immediately while keeping the same license_key, plus a SUSPENDED status in GetLicense? Please also confirm that suspended licenses are not included in your monthly reseller invoice."
+      },
+      {
+        "findingId": "K2",
+        "question": "Can you send a signed webhook (e.g. license.cancelled with license_id, customer_ref and a timestamp) when a customer cancels or changes a license in the Kestrel app, with a documented retry policy? If not before launch, can you provide GET /licenses?changed_since=... so we can poll changes without querying every license?"
+      },
+      {
+        "findingId": "K3",
+        "question": "Your GetLicense example returns \"status\": \"GRACE\", which is not in section 4. Please list every status GetLicense can return (including GRACE), say whether the user has access and is billed in each, and document all transitions, especially the status between POST /licenses/{license_id}/revoke and the end of the term, and when a license becomes EXPIRED instead of renewing."
+      },
+      {
+        "findingId": "K4",
+        "question": "Can you accept credentials outside the URL, preferably OAuth 2.0 client credentials or mTLS, or at minimum an Authorization header, and stop accepting ?api_key=...? Please also confirm how we can rotate the key."
+      },
+      {
+        "findingId": "K5",
+        "question": "Can POST /licenses, /revoke and /upgrade accept an Idempotency-Key header so that a repeated key returns the original response (same license_id and license_key) instead of an error or a new license? Please also document the 'Customer already has a license' check (which fields it matches) and add a lookup GET /licenses?customer_ref=..."
+      },
+      {
+        "findingId": "K6",
+        "question": "Can POST /licenses/{license_id}/revoke take a parameter such as mode=IMMEDIATE that ends the license at once, with a pro-rated or zero charge on our invoice, so we can cancel when the user's first payment fails?"
+      },
+      {
+        "findingId": "K7",
+        "question": "Please confirm how renewal and reseller billing work: are YEAR licenses invoiced monthly or yearly, do revoked licenses that are still valid count as active on the invoice, and can licenses be created without auto-renewal so that the platform's billing decides renewal? Can you also provide an invoice line per license_id for reconciliation?"
+      },
+      {
+        "findingId": "K8",
+        "question": "Can error responses include a stable machine-readable code (e.g. CUSTOMER_HAS_LICENSE, INVALID_PRODUCT, INTERNAL_ERROR) and a retryable flag next to the text 'error' field, with a full list of codes per method?"
+      },
+      {
+        "findingId": "K9",
+        "question": "What p95 and maximum response time can you commit to for POST /licenses, GET /licenses/{license_id}, /revoke and /upgrade? Our contract requires p95 under 3 seconds for synchronous calls."
+      },
+      {
+        "findingId": "K10",
+        "question": "Can you provide a separate sandbox base URL with its own test API key, where licenses are never billed and revoke and upgrade can be tested? If not, can test=true be bound to a separate test key so a production key can never create a test license and vice versa?"
+      }
+    ],
+    "process": {
+      "name": "Activate a subscription (Kestrel Shield)",
+      "nodes": [
+        {
+          "id": "n1",
+          "type": "start",
+          "label": "User orders Kestrel license",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n2",
+          "type": "task",
+          "label": "Call POST /licenses",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n3",
+          "type": "gateway",
+          "label": "CreateLicense result?",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n4",
+          "type": "task",
+          "label": "Save license_id and license_key",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n5",
+          "type": "task",
+          "label": "Record own activation timestamp",
+          "added": true,
+          "findingId": "K11"
+        },
+        {
+          "id": "n6",
+          "type": "task",
+          "label": "Charge user",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n7",
+          "type": "gateway",
+          "label": "Payment succeeded?",
+          "added": true,
+          "findingId": "K6"
+        },
+        {
+          "id": "n8",
+          "type": "task",
+          "label": "Show license key to user",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n9",
+          "type": "end",
+          "label": "Subscription active",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n10",
+          "type": "task",
+          "label": "Call POST /licenses/{id}/revoke",
+          "added": true,
+          "findingId": "K6"
+        },
+        {
+          "id": "n11",
+          "type": "end",
+          "label": "Activation cancelled",
+          "added": true,
+          "findingId": null
+        },
+        {
+          "id": "n12",
+          "type": "timer",
+          "label": "Wait before retry",
+          "added": true,
+          "findingId": "K9"
+        },
+        {
+          "id": "n13",
+          "type": "gateway",
+          "label": "Retries left?",
+          "added": true,
+          "findingId": "K5"
+        },
+        {
+          "id": "n14",
+          "type": "task",
+          "label": "Parse error text",
+          "added": true,
+          "findingId": "K8"
+        },
+        {
+          "id": "n15",
+          "type": "gateway",
+          "label": "Customer already has license?",
+          "added": true,
+          "findingId": "K5"
+        },
+        {
+          "id": "n16",
+          "type": "task",
+          "label": "Manual reconciliation with Kestrel",
+          "added": true,
+          "findingId": "K5"
+        },
+        {
+          "id": "n17",
+          "type": "end",
+          "label": "Activation failed",
+          "added": true,
+          "findingId": null
+        }
+      ],
+      "flows": [
+        {
+          "from": "n1",
+          "to": "n2",
+          "label": null,
+          "added": false
+        },
+        {
+          "from": "n2",
+          "to": "n3",
+          "label": null,
+          "added": false
+        },
+        {
+          "from": "n3",
+          "to": "n4",
+          "label": "license_id returned",
+          "added": false
+        },
+        {
+          "from": "n4",
+          "to": "n5",
+          "label": null,
+          "added": true
+        },
+        {
+          "from": "n5",
+          "to": "n6",
+          "label": null,
+          "added": true
+        },
+        {
+          "from": "n6",
+          "to": "n7",
+          "label": null,
+          "added": true
+        },
+        {
+          "from": "n7",
+          "to": "n8",
+          "label": "Yes",
+          "added": true
+        },
+        {
+          "from": "n8",
+          "to": "n9",
+          "label": null,
+          "added": false
+        },
+        {
+          "from": "n7",
+          "to": "n10",
+          "label": "No",
+          "added": true
+        },
+        {
+          "from": "n10",
+          "to": "n11",
+          "label": null,
+          "added": true
+        },
+        {
+          "from": "n3",
+          "to": "n12",
+          "label": "Timeout or HTTP 500",
+          "added": true
+        },
+        {
+          "from": "n12",
+          "to": "n13",
+          "label": null,
+          "added": true
+        },
+        {
+          "from": "n13",
+          "to": "n2",
+          "label": "Yes",
+          "added": true
+        },
+        {
+          "from": "n13",
+          "to": "n16",
+          "label": "No",
+          "added": true
+        },
+        {
+          "from": "n3",
+          "to": "n14",
+          "label": "HTTP 400",
+          "added": true
+        },
+        {
+          "from": "n14",
+          "to": "n15",
+          "label": null,
+          "added": true
+        },
+        {
+          "from": "n15",
+          "to": "n16",
+          "label": "Yes",
+          "added": true
+        },
+        {
+          "from": "n15",
+          "to": "n17",
+          "label": "No",
+          "added": true
+        },
+        {
+          "from": "n16",
+          "to": "n17",
+          "label": null,
+          "added": true
+        }
+      ]
+    }
+  }
+}

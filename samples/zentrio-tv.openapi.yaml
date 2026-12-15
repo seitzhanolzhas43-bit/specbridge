@@ -1,0 +1,137 @@
+# Fictional partner for the SpecBridge demo. Not a real company.
+openapi: 3.1.0
+info:
+  title: Zentrio TV Partner API
+  version: "2.1"
+  description: |
+    Zentrio TV is a video streaming service. Resellers use this API to sell Zentrio plans to their users.
+    Authentication: OAuth 2.0 client credentials (token URL https://auth.zentrio.example/oauth/token).
+    Sandbox: https://sandbox.api.zentrio.example/v2
+    Rate limit: 50 requests per second per client.
+servers:
+  - url: https://api.zentrio.example/v2
+security:
+  - oauth2: []
+paths:
+  /subscriptions:
+    post:
+      summary: Create a subscription
+      description: |
+        Creates a subscription for the reseller's user. Usually returns status ACTIVE.
+        Under high load the subscription may be returned with status PENDING and activated later.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resellerUserId, planId]
+              properties:
+                resellerUserId: { type: string, description: User ID on the reseller side }
+                planId: { type: string, enum: [basic, standard, premium] }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Subscription" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
+  /subscriptions/{id}:
+    get:
+      summary: Get a subscription
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Subscription" }
+        "404": { $ref: "#/components/responses/Error" }
+    delete:
+      summary: Cancel a subscription
+      parameters:
+        - { $ref: "#/components/parameters/Id" }
+        - name: mode
+          in: query
+          schema: { type: string, enum: [immediate, end_of_period], default: end_of_period }
+      responses:
+        "200": { description: Cancelled }
+        "404": { $ref: "#/components/responses/Error" }
+  /subscriptions/{id}/plan:
+    put:
+      summary: Change plan
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                planId: { type: string, enum: [basic, standard, premium] }
+      responses:
+        "200": { description: Plan changed }
+  /subscriptions/{id}/suspend:
+    post:
+      summary: Suspend access
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Suspended }
+  /subscriptions/{id}/resume:
+    post:
+      summary: Resume access
+      parameters: [{ $ref: "#/components/parameters/Id" }]
+      responses:
+        "200": { description: Resumed }
+webhooks:
+  subscriptionActivated:
+    post:
+      summary: Sent when a PENDING subscription becomes ACTIVE
+      description: Signed with HMAC-SHA256 in header X-Zentrio-Signature. Retried 3 times with exponential backoff.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                event: { type: string, example: subscription.activated }
+                subscriptionId: { type: string }
+                activatedAt: { type: string, format: date-time }
+      responses:
+        "200": { description: Acknowledged }
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.zentrio.example/oauth/token
+          scopes: {}
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+  schemas:
+    Subscription:
+      type: object
+      properties:
+        id: { type: string }
+        resellerUserId: { type: string }
+        planId: { type: string }
+        status: { type: string, enum: [PENDING, ACTIVE, SUSPENDED, CANCELLED] }
+        createdAt: { type: string, format: date-time }
+    Error:
+      type: object
+      properties:
+        code: { type: string, example: PLAN_NOT_AVAILABLE }
+        message: { type: string }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }

@@ -1,0 +1,121 @@
+# Fictional partner for the SpecBridge demo. Not a real company.
+openapi: 3.0.3
+info:
+  title: Lumora Learn Enrollment API
+  version: "1.0"
+  description: |
+    Lumora Learn is an online courses platform. Partners enroll their users into Lumora subscriptions.
+    All write operations are asynchronous: the API accepts the request and processes it in the background.
+    Send a unique X-Request-Id header with every POST; repeated IDs within 24 hours return the original request.
+    Authentication: API key in header X-Api-Key.
+servers:
+  - url: https://partners.lumora.example/api/v1
+paths:
+  /enrollments:
+    post:
+      summary: Request a new enrollment
+      parameters:
+        - name: X-Request-Id
+          in: header
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [partnerUserId, tariff]
+              properties:
+                partnerUserId: { type: string }
+                tariff: { type: string, enum: [monthly, annual] }
+      responses:
+        "202":
+          description: Accepted for processing
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  requestId: { type: string }
+  /requests/{requestId}:
+    get:
+      summary: Check the result of an asynchronous request
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Request status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  state: { type: string, enum: [queued, processing, done, error] }
+                  enrollmentId: { type: string, nullable: true }
+                  error: { type: string, nullable: true, description: Human-readable error text }
+  /enrollments/{enrollmentId}:
+    get:
+      summary: Get enrollment
+      parameters:
+        - name: enrollmentId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enrollmentId: { type: string }
+                  state: { type: string, description: "active, paused, ended" }
+                  validUntil: { type: string, format: date }
+  /enrollments/{enrollmentId}/end:
+    post:
+      summary: End an enrollment
+      description: Ends the enrollment at the end of the paid period. Refunds are not supported.
+      parameters:
+        - name: enrollmentId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: X-Request-Id
+          in: header
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "202": { description: Accepted for processing }
+  /enrollments/{enrollmentId}/pause:
+    post:
+      summary: Pause an enrollment
+      parameters:
+        - name: enrollmentId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: X-Request-Id
+          in: header
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "202": { description: Accepted for processing }
+  /enrollments/{enrollmentId}/unpause:
+    post:
+      summary: Unpause an enrollment
+      parameters:
+        - name: enrollmentId
+          in: path
+          required: true
+          schema: { type: string }
+        - name: X-Request-Id
+          in: header
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "202": { description: Accepted for processing }

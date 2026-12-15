@@ -1,0 +1,11 @@
+@import "tailwindcss";
+@import "bpmn-js/dist/assets/diagram-js.css";
+@import "bpmn-js/dist/assets/bpmn-js.css";
+
+@keyframes reveal {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+.reveal { animation: reveal 0.45s ease-out both; }
+
+.bjs-powered-by { opacity: 0.4; }

@@ -1,0 +1,528 @@
+{
+  "meta": {
+    "model": "claude-opus-5-5",
+    "recordedAt": "2026-12-11T12:00:00Z",
+    "recordedWith": "Claude Code agent, blind: given only the app's system prompt, the partner document and the output schema"
+  },
+  "analysis": {
+    "partner": {
+      "name": "Lumora Learn",
+      "summary": "Lumora Learn sells online course subscriptions (monthly or annual tariff) through its Enrollment API v1. Every write operation is asynchronous: POSTs return 202 with a requestId that the platform must poll via GET /requests/{requestId}; there are no webhooks."
+    },
+    "coverage": [
+      {
+        "code": "OP-1",
+        "status": "covered",
+        "evidence": "POST /enrollments {partnerUserId, tariff: monthly|annual} returns 202 {requestId}; outcome via GET /requests/{requestId} (state done + enrollmentId)."
+      },
+      {
+        "code": "OP-2",
+        "status": "covered",
+        "evidence": "GET /enrollments/{enrollmentId} returns enrollmentId, state, validUntil."
+      },
+      {
+        "code": "OP-3",
+        "status": "ambiguous",
+        "evidence": "POST /enrollments/{enrollmentId}/end: \"Ends the enrollment at the end of the paid period. Refunds are not supported.\" Only period-end cancellation; no immediate cancellation, and the result is async (202) with no confirmation event."
+      },
+      {
+        "code": "OP-4",
+        "status": "missing",
+        "evidence": "No upgrade/downgrade endpoint; tariff can only be set in POST /enrollments."
+      },
+      {
+        "code": "OP-5",
+        "status": "covered",
+        "evidence": "POST /enrollments/{enrollmentId}/pause (async, 202, X-Request-Id)."
+      },
+      {
+        "code": "OP-6",
+        "status": "covered",
+        "evidence": "POST /enrollments/{enrollmentId}/unpause (async, 202, X-Request-Id)."
+      },
+      {
+        "code": "EV-1",
+        "status": "missing",
+        "evidence": "ACTIVATE is async (\"All write operations are asynchronous\") but the document defines no webhooks or callbacks; only polling GET /requests/{requestId}."
+      },
+      {
+        "code": "EV-2",
+        "status": "missing",
+        "evidence": "No event for cancellation on the Lumora side; looked for webhooks/callbacks, none documented."
+      },
+      {
+        "code": "EV-3",
+        "status": "missing",
+        "evidence": "All operations are async, but failures are only visible by polling GET /requests/{requestId} (state: error); no failure event."
+      },
+      {
+        "code": "EV-4",
+        "status": "missing",
+        "evidence": "No plan change operation and no plan_changed event."
+      },
+      {
+        "code": "NF-1",
+        "status": "ambiguous",
+        "evidence": "\"Send a unique X-Request-Id header with every POST; repeated IDs within 24 hours return the original request.\" Required on all POSTs, but deduplication is limited to 24 hours."
+      },
+      {
+        "code": "NF-2",
+        "status": "covered",
+        "evidence": "Partner returns its own enrollmentId (GET /requests/{requestId}, GET /enrollments/{enrollmentId}); platform user ID sent as partnerUserId in POST /enrollments."
+      },
+      {
+        "code": "NF-3",
+        "status": "ambiguous",
+        "evidence": "Request state is an enum [queued, processing, done, error], but enrollment state is a free string with description \"active, paused, ended\" (no enum) and no transitions are documented (e.g. state between /end and period end)."
+      },
+      {
+        "code": "NF-4",
+        "status": "missing",
+        "evidence": "Only GET /requests/{requestId} error: \"Human-readable error text\"; no error codes, no HTTP error responses, no retryable flag."
+      },
+      {
+        "code": "NF-5",
+        "status": "missing",
+        "evidence": "No response time for sync calls and no maximum processing time for async requests documented."
+      },
+      {
+        "code": "NF-6",
+        "status": "missing",
+        "evidence": "No webhooks, so no payload signing or retry policy documented."
+      },
+      {
+        "code": "NF-7",
+        "status": "ambiguous",
+        "evidence": "\"Authentication: API key in header X-Api-Key.\" Secret is not in the URL, but a static API key is neither OAuth 2.0 client credentials nor mTLS."
+      },
+      {
+        "code": "NF-8",
+        "status": "ambiguous",
+        "evidence": "Activation confirmed only by polling GET /requests/{requestId} state done; neither it nor GET /enrollments/{enrollmentId} carries an activation timestamp (only validUntil, a date)."
+      },
+      {
+        "code": "NF-9",
+        "status": "missing",
+        "evidence": "Only servers: https://partners.lumora.example/api/v1; no sandbox or test credentials mentioned."
+      },
+      {
+        "code": "NF-10",
+        "status": "ambiguous",
+        "evidence": "Version in path (/api/v1, info.version 1.0), but no deprecation policy."
+      }
+    ],
+    "findings": [
+      {
+        "id": "L1",
+        "title": "No events for async activation result (success or failure)",
+        "impact": "Every write is asynchronous, but Lumora sends no subscription.activated or subscription.failed event. The platform learns the result only by polling GET /requests/{requestId}, so billing starts late or the user is told the course is active when activation actually failed; failures of pause/unpause/end also go unnoticed. Users may pay for access they do not have and support load rises.",
+        "contract": [
+          "EV-1",
+          "EV-3"
+        ],
+        "severity": "High"
+      },
+      {
+        "id": "L2",
+        "title": "No event when a user cancels on the Lumora side",
+        "impact": "If an enrollment ends on Lumora's side, the platform is not told and keeps billing a user who has already cancelled until a periodic GET /enrollments/{enrollmentId} poll notices state ended. That means refunds and complaints.",
+        "contract": [
+          "EV-2"
+        ],
+        "severity": "High"
+      },
+      {
+        "id": "L3",
+        "title": "Cancellation only at end of paid period, no refunds",
+        "impact": "POST /enrollments/{enrollmentId}/end only ends at the end of the paid period. When the user's payment to the platform fails right after activation, the platform cannot cancel immediately, so the user keeps access the platform cannot bill for. Workaround: call /pause first, then /end.",
+        "contract": [
+          "OP-3"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "L4",
+        "title": "Activation confirmation carries no timestamp",
+        "impact": "The only confirmation is state done in GET /requests/{requestId}, found by polling, with no activation time; validUntil is only a date. The platform's billing start date may not match Lumora's paid period, which leads to disputes over the first billed period and mismatched reconciliation.",
+        "contract": [
+          "NF-8"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "L5",
+        "title": "Renewal and billing ownership undefined",
+        "impact": "The document mentions monthly/annual tariffs, a \"paid period\" and validUntil, but not who renews the enrollment or who pays Lumora for each period. If the enrollment lapses at validUntil while the platform keeps billing, users pay for access they do not have. If Lumora renews after the user cancelled, the platform pays for an unbilled user.",
+        "contract": [
+          "NF-8",
+          "OP-3"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "L6",
+        "title": "Idempotency window limited to 24 hours",
+        "impact": "X-Request-Id deduplication covers only 24 hours. A delayed retry of POST /enrollments after that window (for example after an outage or from a reconciliation job) may create a second enrollment for the same user, and the platform pays for it twice.",
+        "contract": [
+          "NF-1"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "L7",
+        "title": "Errors are free text without codes or retryability",
+        "impact": "Failures appear only as human-readable error text in GET /requests/{requestId}, and no HTTP error responses are documented. The platform cannot tell a retryable failure from a final one, so it either retries blindly with a new X-Request-Id (risking duplicates) or gives up on activations that would succeed. This adds manual support work.",
+        "contract": [
+          "NF-4"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "L8",
+        "title": "Enrollment states and transitions not formally defined",
+        "impact": "Enrollment state is an untyped string described as \"active, paused, ended\", with no enum and no transitions. It is unclear what state an enrollment has between /end and the period end, or after a pause. The platform may misread access status and bill or block users wrongly when an unlisted value appears.",
+        "contract": [
+          "NF-3"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "L9",
+        "title": "No response times or maximum async processing time",
+        "impact": "With no p95 for calls and no limit on how long a request can stay queued/processing, the platform cannot set timeouts or a waiting limit. Users wait indefinitely for activation and stuck requests need manual reconciliation.",
+        "contract": [
+          "NF-5"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "L10",
+        "title": "Static API key instead of OAuth 2.0 or mTLS",
+        "impact": "Authentication is a long-lived X-Api-Key header, which the contract does not accept. A leaked key gives full access to create and end enrollments until it is rotated, and no rotation process is documented. The platform must protect the key itself with vault storage and strict logging hygiene.",
+        "contract": [
+          "NF-7"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "L11",
+        "title": "No sandbox or test credentials",
+        "impact": "Only a production server is documented. Integration testing would create real, non-refundable enrollments, or launch is delayed until a test environment exists.",
+        "contract": [
+          "NF-9"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "L12",
+        "title": "Webhook security not defined",
+        "impact": "There are no webhooks today, so nothing is signed and there is no retry policy. Any events added to close L1/L2 must be signed and retried, or forged or lost events could trigger wrong billing.",
+        "contract": [
+          "NF-6"
+        ],
+        "severity": "Low"
+      }
+    ],
+    "strengths": [
+      "X-Request-Id is required on every POST (enroll, end, pause, unpause), and repeated IDs return the original request.",
+      "Stable partner identifier enrollmentId, with the platform user stored as partnerUserId.",
+      "Pause and unpause endpoints map directly to SUSPEND and RESUME.",
+      "Async request tracking with a documented state enum (queued, processing, done, error) via GET /requests/{requestId}.",
+      "API key is sent in a header, not in URLs.",
+      "API version in the path (/api/v1).",
+      "GET /enrollments/{enrollmentId} exposes validUntil for access-period reconciliation."
+    ],
+    "questions": [
+      {
+        "findingId": "L1",
+        "question": "Can you send signed webhooks enrollment.activated (with requestId, enrollmentId, partnerUserId) and enrollment.failed (with requestId and an error code) when a POST /enrollments request reaches state done or error, and the same for /end, /pause and /unpause requests?"
+      },
+      {
+        "findingId": "L2",
+        "question": "Can a user end a Lumora enrollment on your side (app, website, support)? If so, can you send a signed enrollment.cancelled webhook with enrollmentId, partnerUserId, the effective end date and a timestamp whenever that happens?"
+      },
+      {
+        "findingId": "L3",
+        "question": "POST /enrollments/{enrollmentId}/end only ends at the end of the paid period. Can you add an immediate option (for example a parameter like mode=immediate) for cases where the user's payment fails right after activation, and confirm whether the platform is charged for a period ended that way?"
+      },
+      {
+        "findingId": "L4",
+        "question": "Can you add an activation timestamp (e.g. activatedAt, ISO 8601 with time zone) to the GET /requests/{requestId} response for state done and to GET /enrollments/{enrollmentId}, so the platform can start billing from a confirmed time?"
+      },
+      {
+        "findingId": "L5",
+        "question": "Who renews an enrollment when validUntil is reached: does Lumora renew it automatically for the same tariff, and how and when is the platform charged for each period? Please document the renewal rules and what happens to state and validUntil when an enrollment is not renewed."
+      },
+      {
+        "findingId": "L6",
+        "question": "Can you extend X-Request-Id deduplication for POST /enrollments beyond 24 hours, or reject a second active enrollment for the same partnerUserId and return the existing enrollmentId instead of creating a duplicate?"
+      },
+      {
+        "findingId": "L7",
+        "question": "Can you replace the free-text error field in GET /requests/{requestId} with a machine-readable error code plus a retryable flag, and document the HTTP error responses (4xx/5xx) of every endpoint with their codes?"
+      },
+      {
+        "findingId": "L8",
+        "question": "Can you declare the state field of GET /enrollments/{enrollmentId} as an enum, document all allowed transitions (including the state between POST /end and the period end, and after pause/unpause), and commit to announcing new values before using them?"
+      },
+      {
+        "findingId": "L9",
+        "question": "What is the p95 response time of your endpoints, and what is the maximum time a request may stay queued or processing in GET /requests/{requestId} before it is guaranteed to reach done or error?"
+      },
+      {
+        "findingId": "L10",
+        "question": "Can you support OAuth 2.0 client credentials or mTLS instead of the static X-Api-Key header? If not before launch, please document key rotation and revocation and a way to have more than one active key."
+      },
+      {
+        "findingId": "L11",
+        "question": "Can you provide a sandbox base URL with test API credentials where POST /enrollments and the other endpoints behave like production, including simulated error and delayed states, without creating billable enrollments?"
+      }
+    ],
+    "process": {
+      "name": "Activate a subscription (Lumora Learn)",
+      "nodes": [
+        {
+          "id": "n1",
+          "type": "start",
+          "label": "User orders Lumora subscription",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n2",
+          "type": "task",
+          "label": "POST /enrollments with X-Request-Id",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n3",
+          "type": "gateway",
+          "label": "Accepted with 202?",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n4",
+          "type": "task",
+          "label": "Retry with same X-Request-Id",
+          "added": true,
+          "findingId": "L6"
+        },
+        {
+          "id": "n5",
+          "type": "task",
+          "label": "GET /requests/{requestId}",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n6",
+          "type": "gateway",
+          "label": "Request state?",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n7",
+          "type": "timer",
+          "label": "Wait before next poll",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n8",
+          "type": "gateway",
+          "label": "Waiting limit exceeded?",
+          "added": true,
+          "findingId": "L9"
+        },
+        {
+          "id": "n9",
+          "type": "task",
+          "label": "GET /enrollments/{enrollmentId}",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n10",
+          "type": "task",
+          "label": "Start billing user",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n11",
+          "type": "gateway",
+          "label": "User payment succeeded?",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n12",
+          "type": "end",
+          "label": "Subscription active",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n13",
+          "type": "task",
+          "label": "Pause then end enrollment",
+          "added": true,
+          "findingId": "L3"
+        },
+        {
+          "id": "n14",
+          "type": "end",
+          "label": "Activation reversed",
+          "added": true,
+          "findingId": "L3"
+        },
+        {
+          "id": "n15",
+          "type": "end",
+          "label": "Activation failed, no billing",
+          "added": true,
+          "findingId": "L7"
+        },
+        {
+          "id": "n16",
+          "type": "task",
+          "label": "Reconcile manually with Lumora",
+          "added": true,
+          "findingId": "L9"
+        },
+        {
+          "id": "n17",
+          "type": "end",
+          "label": "Resolved by support",
+          "added": true,
+          "findingId": "L9"
+        }
+      ],
+      "flows": [
+        {
+          "from": "n1",
+          "to": "n2",
+          "label": null,
+          "added": false
+        },
+        {
+          "from": "n2",
+          "to": "n3",
+          "label": null,
+          "added": false
+        },
+        {
+          "from": "n3",
+          "to": "n5",
+          "label": "202 with requestId",
+          "added": false
+        },
+        {
+          "from": "n3",
+          "to": "n4",
+          "label": "Timeout or 5xx",
+          "added": true
+        },
+        {
+          "from": "n3",
+          "to": "n15",
+          "label": "Other error",
+          "added": true
+        },
+        {
+          "from": "n3",
+          "to": "n16",
+          "label": "Retries exhausted",
+          "added": true
+        },
+        {
+          "from": "n4",
+          "to": "n3",
+          "label": null,
+          "added": true
+        },
+        {
+          "from": "n5",
+          "to": "n6",
+          "label": null,
+          "added": false
+        },
+        {
+          "from": "n6",
+          "to": "n9",
+          "label": "done",
+          "added": false
+        },
+        {
+          "from": "n6",
+          "to": "n7",
+          "label": "queued or processing",
+          "added": false
+        },
+        {
+          "from": "n6",
+          "to": "n15",
+          "label": "error",
+          "added": true
+        },
+        {
+          "from": "n7",
+          "to": "n8",
+          "label": null,
+          "added": true
+        },
+        {
+          "from": "n8",
+          "to": "n5",
+          "label": "No",
+          "added": true
+        },
+        {
+          "from": "n8",
+          "to": "n16",
+          "label": "Yes",
+          "added": true
+        },
+        {
+          "from": "n9",
+          "to": "n10",
+          "label": null,
+          "added": false
+        },
+        {
+          "from": "n10",
+          "to": "n11",
+          "label": null,
+          "added": false
+        },
+        {
+          "from": "n11",
+          "to": "n12",
+          "label": "Yes",
+          "added": false
+        },
+        {
+          "from": "n11",
+          "to": "n13",
+          "label": "No",
+          "added": true
+        },
+        {
+          "from": "n13",
+          "to": "n14",
+          "label": null,
+          "added": true
+        },
+        {
+          "from": "n16",
+          "to": "n17",
+          "label": null,
+          "added": true
+        }
+      ]
+    }
+  }
+}

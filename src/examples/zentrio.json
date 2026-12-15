@@ -1,0 +1,499 @@
+{
+  "meta": {
+    "model": "claude-opus-5-5",
+    "recordedAt": "2026-12-11T12:00:00Z",
+    "recordedWith": "Claude Code agent, blind: given only the app's system prompt, the partner document and the output schema"
+  },
+  "analysis": {
+    "partner": {
+      "name": "Zentrio TV",
+      "summary": "Zentrio TV is a video streaming service selling basic, standard and premium plans through resellers. Its REST API v2 (OAuth 2.0 client credentials) creates, reads, cancels, re-plans, suspends and resumes subscriptions; activation is usually synchronous but may return PENDING under load and complete later via a signed subscriptionActivated webhook."
+    },
+    "coverage": [
+      {
+        "code": "OP-1",
+        "status": "covered",
+        "evidence": "POST /subscriptions with resellerUserId and planId returns 201 Subscription; \"Usually returns status ACTIVE\", may return PENDING under high load."
+      },
+      {
+        "code": "OP-2",
+        "status": "covered",
+        "evidence": "GET /subscriptions/{id} returns Subscription with status."
+      },
+      {
+        "code": "OP-3",
+        "status": "covered",
+        "evidence": "DELETE /subscriptions/{id}?mode=immediate|end_of_period (default end_of_period)."
+      },
+      {
+        "code": "OP-4",
+        "status": "covered",
+        "evidence": "PUT /subscriptions/{id}/plan with planId enum [basic, standard, premium]."
+      },
+      {
+        "code": "OP-5",
+        "status": "covered",
+        "evidence": "POST /subscriptions/{id}/suspend: \"Suspend access\"."
+      },
+      {
+        "code": "OP-6",
+        "status": "covered",
+        "evidence": "POST /subscriptions/{id}/resume: \"Resume access\"."
+      },
+      {
+        "code": "EV-1",
+        "status": "covered",
+        "evidence": "webhooks.subscriptionActivated: \"Sent when a PENDING subscription becomes ACTIVE\", payload event, subscriptionId, activatedAt."
+      },
+      {
+        "code": "EV-2",
+        "status": "missing",
+        "evidence": "Looked for a cancellation webhook (subscription.cancelled or similar) under webhooks; only subscriptionActivated is defined."
+      },
+      {
+        "code": "EV-3",
+        "status": "missing",
+        "evidence": "Activation can be async (PENDING), but no failure webhook exists and the status enum has no FAILED value; nothing says what happens if a PENDING subscription never activates."
+      },
+      {
+        "code": "EV-4",
+        "status": "missing",
+        "evidence": "No plan_changed webhook; PUT /subscriptions/{id}/plan only returns 200 \"Plan changed\"."
+      },
+      {
+        "code": "NF-1",
+        "status": "missing",
+        "evidence": "No idempotency key header or field on POST /subscriptions or any other mutating call; POST lists a 409 response without explaining what conflict it signals."
+      },
+      {
+        "code": "NF-2",
+        "status": "covered",
+        "evidence": "Subscription.id returned by Zentrio; resellerUserId is sent on create and stored/returned in Subscription."
+      },
+      {
+        "code": "NF-3",
+        "status": "ambiguous",
+        "evidence": "Subscription.status enum [PENDING, ACTIVE, SUSPENDED, CANCELLED] is declared, but allowed transitions are not (e.g. PENDING to failure, status during end_of_period cancellation, cancel while SUSPENDED)."
+      },
+      {
+        "code": "NF-4",
+        "status": "ambiguous",
+        "evidence": "Error schema has code (example PLAN_NOT_AVAILABLE) and message, but no list of codes and no retryable flag; suspend, resume, plan change and DELETE document no error responses at all."
+      },
+      {
+        "code": "NF-5",
+        "status": "missing",
+        "evidence": "Looked for response-time SLAs and a maximum PENDING duration; only \"Rate limit: 50 requests per second per client\" is stated."
+      },
+      {
+        "code": "NF-6",
+        "status": "covered",
+        "evidence": "subscriptionActivated: \"Signed with HMAC-SHA256 in header X-Zentrio-Signature. Retried 3 times with exponential backoff.\""
+      },
+      {
+        "code": "NF-7",
+        "status": "covered",
+        "evidence": "\"Authentication: OAuth 2.0 client credentials\", securitySchemes.oauth2 clientCredentials tokenUrl https://auth.zentrio.example/oauth/token; no secrets in URLs."
+      },
+      {
+        "code": "NF-8",
+        "status": "ambiguous",
+        "evidence": "Async path confirms with subscriptionActivated.activatedAt; the synchronous 201 ACTIVE response carries only createdAt, no activation timestamp. Renewal and billing-period ownership are not described."
+      },
+      {
+        "code": "NF-9",
+        "status": "ambiguous",
+        "evidence": "\"Sandbox: https://sandbox.api.zentrio.example/v2\" is given, but nothing says how test credentials are issued."
+      },
+      {
+        "code": "NF-10",
+        "status": "ambiguous",
+        "evidence": "Version in path (servers url .../v2, info.version 2.1); no deprecation policy."
+      }
+    ],
+    "findings": [
+      {
+        "id": "Z1",
+        "title": "No idempotency key on POST /subscriptions",
+        "impact": "When a create call times out or returns 500, the platform cannot tell whether a subscription was created. Retrying can create a second Zentrio subscription for the same user, so the user is double billed or the platform pays Zentrio twice. Not retrying can leave a user who paid without access. The unexplained 409 is not documented as a duplicate check, and the webhook payload has no resellerUserId to match an orphan subscription back to the user.",
+        "contract": [
+          "NF-1",
+          "OP-1"
+        ],
+        "severity": "High"
+      },
+      {
+        "id": "Z2",
+        "title": "No webhook when a user cancels on Zentrio",
+        "impact": "If the user cancels in Zentrio's own app or support, the platform is not told and keeps billing a user who already cancelled. Polling GET /subscriptions/{id} only shortens the window; bills stay wrong until the next poll, causing refunds, disputes and support load.",
+        "contract": [
+          "EV-2"
+        ],
+        "severity": "High"
+      },
+      {
+        "id": "Z3",
+        "title": "Async activation can fail silently",
+        "impact": "A subscription returned as PENDING has no failure event and no FAILED status. If activation never completes, the user waits without access and the platform cannot tell a slow activation from a failed one; it must time out, poll and cancel on its own, risking a late activation after the platform gave up.",
+        "contract": [
+          "EV-3",
+          "OP-1"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "Z4",
+        "title": "No response times or maximum PENDING duration",
+        "impact": "Without a p95 for sync calls the platform cannot set safe client timeouts, and without a maximum PENDING time it cannot decide when to stop waiting for subscriptionActivated. Wrong guesses either abort valid activations or leave users waiting with no access.",
+        "contract": [
+          "NF-5"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "Z5",
+        "title": "Error codes undocumented, retryability unknown",
+        "impact": "Only one example code (PLAN_NOT_AVAILABLE) exists and no code says whether it is retryable; suspend, resume, plan change and DELETE list no errors at all. The platform must treat every error conservatively, which means manual handling, delayed access and support load.",
+        "contract": [
+          "NF-4"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "Z6",
+        "title": "Status transitions not documented",
+        "impact": "The four statuses are listed but not which transitions are allowed: whether PENDING can go to CANCELLED, whether status stays ACTIVE after an end_of_period cancel, whether a SUSPENDED subscription can be cancelled or re-planned. The platform's state machine is built on assumptions and can drift from Zentrio, leaving access and billing out of step.",
+        "contract": [
+          "NF-3"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "Z7",
+        "title": "Renewal and end_of_period cancellation undefined",
+        "impact": "DELETE defaults to mode=end_of_period, but the document does not define Zentrio's billing period or say who renews the subscription. If Zentrio's period differs from the platform's billing cycle, users either keep access they no longer pay for or lose access they paid for.",
+        "contract": [
+          "OP-3",
+          "NF-8"
+        ],
+        "severity": "Medium"
+      },
+      {
+        "id": "Z8",
+        "title": "Sync activation has no activation timestamp",
+        "impact": "A synchronous 201 with status ACTIVE carries only createdAt, while the async path carries activatedAt. The platform can safely use createdAt (or response time) as the billing start, but the two paths should be documented as equivalent.",
+        "contract": [
+          "NF-8"
+        ],
+        "severity": "Low"
+      },
+      {
+        "id": "Z9",
+        "title": "No plan_changed webhook",
+        "impact": "Plan changes made on Zentrio's side are not reported, so the platform may bill the old plan price. Contract marks EV-4 as not required.",
+        "contract": [
+          "EV-4"
+        ],
+        "severity": "Low"
+      },
+      {
+        "id": "Z10",
+        "title": "Sandbox credentials process not described",
+        "impact": "A sandbox URL is given but not how to obtain test client credentials; a small onboarding delay.",
+        "contract": [
+          "NF-9"
+        ],
+        "severity": "Low"
+      },
+      {
+        "id": "Z11",
+        "title": "No deprecation policy",
+        "impact": "Version is in the path (/v2), but there is no notice period for breaking changes or v2 retirement; risk of unplanned integration rework.",
+        "contract": [
+          "NF-10"
+        ],
+        "severity": "Low"
+      }
+    ],
+    "strengths": [
+      "All six platform operations exist, including PUT /subscriptions/{id}/plan, /suspend and /resume.",
+      "Cancellation supports both mode=immediate and mode=end_of_period.",
+      "OAuth 2.0 client credentials authentication; no secrets in URLs.",
+      "Async activation is announced by subscriptionActivated with activatedAt.",
+      "Webhooks are HMAC-SHA256 signed (X-Zentrio-Signature) with a documented retry policy (3 retries, exponential backoff).",
+      "Zentrio returns its own subscription id and stores the platform's resellerUserId.",
+      "Status values are declared as an enum.",
+      "Sandbox environment URL and API version in path (/v2)."
+    ],
+    "questions": [
+      {
+        "findingId": "Z1",
+        "question": "Can POST /subscriptions accept an Idempotency-Key header (or request field) so that a repeated key returns the original Subscription instead of creating a new one? Please also document exactly when the 409 response is returned, and whether a second create for the same resellerUserId and planId is rejected."
+      },
+      {
+        "findingId": "Z2",
+        "question": "Can users cancel a reseller-sold subscription on the Zentrio side? If so, please add a signed subscription.cancelled webhook with subscriptionId, resellerUserId, cancellation mode and effective date, delivered with the same HMAC and retry policy as subscriptionActivated."
+      },
+      {
+        "findingId": "Z3",
+        "question": "What happens to a subscription returned as PENDING if activation fails? Please add a subscription.failed webhook with subscriptionId and a reason code, and document which status GET /subscriptions/{id} returns for a failed activation."
+      },
+      {
+        "findingId": "Z4",
+        "question": "Please commit to a p95 response time for POST /subscriptions, GET, DELETE, /plan, /suspend and /resume (the platform requires under 3 s), and to a maximum time a subscription can remain PENDING before it becomes ACTIVE or fails."
+      },
+      {
+        "findingId": "Z5",
+        "question": "Please publish the full list of Error.code values for each endpoint (including /suspend, /resume, /plan and DELETE) and mark each as retryable or not; in particular, is a 500 on POST /subscriptions safe to retry?"
+      },
+      {
+        "findingId": "Z6",
+        "question": "Please document the allowed transitions between PENDING, ACTIVE, SUSPENDED and CANCELLED, including the status shown after DELETE with mode=end_of_period and which operations are allowed on PENDING and SUSPENDED subscriptions."
+      },
+      {
+        "findingId": "Z7",
+        "question": "How is Zentrio's billing period defined for reseller subscriptions, and who renews them? For DELETE with mode=end_of_period, please state which date access ends and return it in the response, or confirm the platform should always use mode=immediate at the end of its own billing cycle."
+      }
+    ],
+    "process": {
+      "name": "Activate a subscription (Zentrio TV)",
+      "nodes": [
+        {
+          "id": "n1",
+          "type": "start",
+          "label": "User buys Zentrio plan",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n2",
+          "type": "task",
+          "label": "POST /subscriptions",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n3",
+          "type": "gateway",
+          "label": "Create call result?",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n4",
+          "type": "gateway",
+          "label": "Subscription status?",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n5",
+          "type": "eventGateway",
+          "label": "Wait for activation",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n6",
+          "type": "message",
+          "label": "subscriptionActivated webhook",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n7",
+          "type": "timer",
+          "label": "Max pending wait elapsed",
+          "added": true,
+          "findingId": "Z4"
+        },
+        {
+          "id": "n8",
+          "type": "task",
+          "label": "GET /subscriptions/{id}",
+          "added": true,
+          "findingId": "Z3"
+        },
+        {
+          "id": "n9",
+          "type": "gateway",
+          "label": "Status ACTIVE now?",
+          "added": true,
+          "findingId": "Z3"
+        },
+        {
+          "id": "n10",
+          "type": "task",
+          "label": "Start billing user",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n11",
+          "type": "gateway",
+          "label": "Payment succeeded?",
+          "added": true,
+          "findingId": null
+        },
+        {
+          "id": "n12",
+          "type": "task",
+          "label": "DELETE mode=immediate",
+          "added": true,
+          "findingId": "Z3"
+        },
+        {
+          "id": "n13",
+          "type": "end",
+          "label": "Subscription active",
+          "added": false,
+          "findingId": null
+        },
+        {
+          "id": "n14",
+          "type": "end",
+          "label": "Activation cancelled",
+          "added": true,
+          "findingId": "Z3"
+        },
+        {
+          "id": "n15",
+          "type": "task",
+          "label": "Reconcile with Zentrio manually",
+          "added": true,
+          "findingId": "Z1"
+        },
+        {
+          "id": "n16",
+          "type": "end",
+          "label": "Awaiting reconciliation",
+          "added": true,
+          "findingId": "Z1"
+        },
+        {
+          "id": "n17",
+          "type": "end",
+          "label": "Activation rejected",
+          "added": false,
+          "findingId": null
+        }
+      ],
+      "flows": [
+        {
+          "from": "n1",
+          "to": "n2",
+          "label": null,
+          "added": false
+        },
+        {
+          "from": "n2",
+          "to": "n3",
+          "label": null,
+          "added": false
+        },
+        {
+          "from": "n3",
+          "to": "n4",
+          "label": "201 Created",
+          "added": false
+        },
+        {
+          "from": "n3",
+          "to": "n17",
+          "label": "400 or 409",
+          "added": false
+        },
+        {
+          "from": "n3",
+          "to": "n15",
+          "label": "Timeout or 500",
+          "added": true
+        },
+        {
+          "from": "n4",
+          "to": "n10",
+          "label": "ACTIVE",
+          "added": false
+        },
+        {
+          "from": "n4",
+          "to": "n5",
+          "label": "PENDING",
+          "added": false
+        },
+        {
+          "from": "n5",
+          "to": "n6",
+          "label": null,
+          "added": false
+        },
+        {
+          "from": "n5",
+          "to": "n7",
+          "label": null,
+          "added": true
+        },
+        {
+          "from": "n6",
+          "to": "n10",
+          "label": null,
+          "added": false
+        },
+        {
+          "from": "n7",
+          "to": "n8",
+          "label": null,
+          "added": true
+        },
+        {
+          "from": "n8",
+          "to": "n9",
+          "label": null,
+          "added": true
+        },
+        {
+          "from": "n9",
+          "to": "n10",
+          "label": "Yes",
+          "added": true
+        },
+        {
+          "from": "n9",
+          "to": "n12",
+          "label": "No",
+          "added": true
+        },
+        {
+          "from": "n10",
+          "to": "n11",
+          "label": null,
+          "added": true
+        },
+        {
+          "from": "n11",
+          "to": "n13",
+          "label": "Yes",
+          "added": true
+        },
+        {
+          "from": "n11",
+          "to": "n12",
+          "label": "No",
+          "added": true
+        },
+        {
+          "from": "n12",
+          "to": "n14",
+          "label": null,
+          "added": true
+        },
+        {
+          "from": "n15",
+          "to": "n16",
+          "label": null,
+          "added": true
+        }
+      ]
+    }
+  }
+}
