@@ -33,7 +33,7 @@ export function App() {
           <p className="mt-1 text-slate-600">Coverage matrix, risks, a BPMN process with the missing branches drawn in, and the questions to send back. Minutes instead of a week of manual review.</p>
         </div>
 
-        <Section step={1} title="Partner documentation" delay={0} aside={run && <RunBadge run={run} live={mode === "live"} />}>
+        <Section step={1} title="Partner documentation" delay={0}>
           <div className="mb-4 inline-flex rounded-lg bg-slate-100 p-1 text-sm">
             <ModeTab active={mode === "example"} onClick={() => setMode("example")}>Example runs</ModeTab>
             <ModeTab active={mode === "live"} onClick={() => setMode("live")}>Live mode (your API key)</ModeTab>
@@ -85,14 +85,6 @@ function ExamplePicker({ partnerId, onChoose }: { partnerId: Partner["id"]; onCh
       </div>
       <SourceDocument partner={partner} open={showSource} onToggle={() => setShowSource(!showSource)} />
     </>
-  );
-}
-
-function RunBadge({ run, live }: { run: ExampleRun; live: boolean }) {
-  return (
-    <span title={run.meta.recordedWith} className={`rounded-full px-2.5 py-1 text-xs font-medium ${live ? "bg-emerald-100 text-emerald-800" : "bg-indigo-100 text-indigo-800"}`}>
-      {live ? "Live run" : "Example run"} · {run.meta.model} · {run.meta.recordedAt.slice(0, 10)}
-    </span>
   );
 }
 
